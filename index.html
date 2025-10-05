@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>PulseHalo Health Monitor</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+  <style>
+    body { background: #f8f9fa; }
+    .card { border-radius: 15px; box-shadow: 0px 4px 12px rgba(0,0,0,0.1); }
+    .alert-box { font-size: 1.2rem; font-weight: bold; }
+    .status-on { color: green; font-weight: bold; }
+    .status-off { color: red; font-weight: bold; }
+  </style>
+</head>
+<body>
+<div class="container my-4">
+  <h1 class="text-center mb-4">🌡 PulseHalo Health Monitoring Dashboard</h1>
+
+  <div class="row g-4">
+    <div class="col-md-4">
+      <div class="card text-center p-3">
+        <h4>Temperature</h4>
+        <h2 id="temp">--</h2>
+        <p>°C</p>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card text-center p-3">
+        <h4>Heart Rate (Raw)</h4>
+        <h2 id="heart">--</h2>
+        <p>ADC Value</p>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card text-center p-3">
+        <h4>Heating Pad</h4>
+        <h2 id="heating" class="status-off">OFF</h2>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hypothermia Alert Section -->
+  <div class="row g-4 mt-4">
+    <div class="col-12">
+      <div class="card p-4">
+        <h4 class="text-center mb-3">🏥 Hypothermia Assessment (WHO Guidelines)</h4>
+        
+        <!-- Current Status Indicator -->
+        <div class="text-center mb-4">
+          <div id="statusIndicator" class="d-inline-flex align-items-center p-3 rounded-pill bg-light">
+            <div id="statusIcon" class="me-2" style="font-size: 1.5rem;">⏳</div>
+            <div id="statusText" class="fw-bold">Waiting for data...</div>
+          </div>
+        </div>
+
+        <div id="hypothermiaAlert" class="alert alert-secondary text-center alert-box">
+          Waiting for data...
+        </div>
+        <div class="row mt-3">
+          <div class="col-md-6">
+            <h6>Temperature Status:</h6>
+            <div id="tempStatus" class="badge bg-secondary">Monitoring...</div>
+          </div>
+          <div class="col-md-6">
+            <h6>Heart Rate Status:</h6>
+            <div id="heartStatus" class="badge bg-secondary">Monitoring...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chart Time Interval Controls -->
+  <div class="row g-4 mt-4">
+    <div class="col-12">
+      <div class="card p-3">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="mb-0">Chart Time Intervals</h5>
+          <div class="btn-group" role="group">
+            <button type="button" class="btn btn-outline-primary active" id="btn5min" onclick="setTimeInterval(5)">5 Minutes</button>
+            <button type="button" class="btn btn-outline-primary" id="btn15min" onclick="setTimeInterval(15)">15 Minutes</button>
+            <button type="button" class="btn btn-outline-primary" id="btn1hour" onclick="setTimeInterval(60)">1 Hour</button>
+          </div>
+        </div>
+        <small class="text-muted">
+          Current interval: <span id="currentInterval">5 minutes</span> | 
+          Data points: <span id="dataPoints">20</span> | 
+          Refresh rate: <span id="refreshRate">15 seconds</span>
+        </small>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-4 mt-4">
+    <div class="col-md-6">
+      <div class="card p-3">
+        <h5>Temperature Trend</h5>
+        <canvas id="tempChart"></canvas>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="card p-3">
+        <h5>Heart Rate Trend</h5>
+        <canvas id="heartChart"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Your Firebase Config
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY", // Make sure this is your real API key
+    authDomain: "pulsehalo23.firebaseapp.com",
+    databaseURL: "https://pulsehalo23-default-rtdb.firebaseio.com",
+    projectId: "pulsehalo23",
+    storageBucket: "pulsehalo23.appspot.com",
+    messagingSenderId: "935762686897",
+    appId: "1:935762686897:web:211d874a7a650035e30390"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+
+  const tempEl = document.getElementById("temp");
+  const heartEl = document.getElementById("heart");
+  const heatingEl = document.getElementById("heating");
+  const hypothermiaAlert = document.getElementById("hypothermiaAlert");
+  const tempStatus = document.getElementById("tempStatus");
+  const heartStatus = document.getElementById("heartStatus");
+  const statusIndicator = document.getElementById("statusIndicator");
+  const statusIcon = document.getElementById("statusIcon");
+  const statusText = document.getElementById("statusText");
+
+  const tempChart = new Chart(document.getElementById("tempChart").getContext("2d"), {
+    type: "line",
+    data: { 
+      labels: [], 
+      datasets: [{ 
+        label: "Temperature (°C)", 
+        data: [], 
+        borderColor: "#007bff", 
+        backgroundColor: "rgba(0, 123, 255, 0.1)",
+        fill: false,
+        tension: 0.1
+      }] 
+    },
+    options: {
+      responsive: true,
+      scales: {
+        x: {
+          display: true,
+          title: { display: true, text: 'Time' }
+        },
+        y: {
+          display: true,
+          title: { display: true, text: 'Temperature (°C)' }
+        }
+      },
+      plugins: {
+        legend: { display: true }
+      }
+    }
+  });
+
+  const heartChart = new Chart(document.getElementById("heartChart").getContext("2d"), {
+    type: "line",
+    data: { 
+      labels: [], 
+      datasets: [{ 
+        label: "Heart Rate Raw", 
+        data: [], 
+        borderColor: "#dc3545", 
+        backgroundColor: "rgba(220, 53, 69, 0.1)",
+        fill: false,
+        tension: 0.1
+      }] 
+    },
+    options: {
+      responsive: true,
+      scales: {
+        x: {
+          display: true,
+          title: { display: true, text: 'Time' }
+        },
+        y: {
+          display: true,
+          title: { display: true, text: 'ADC Value' }
+        }
+      },
+      plugins: {
+        legend: { display: true }
+      }
+    }
+  });
+
+  // Store current values for assessment
+  let currentTemp = null;
+  let currentHeartRate = null;
+
+  // Time interval settings
+  let currentTimeInterval = 5; // minutes
+  let maxDataPoints = 20; // Default for 5 minutes (20 points * 15 seconds = 5 minutes)
+  let dataUpdateInterval = 15000; // 15 seconds in milliseconds
+
+  // Arrays to store timestamped data
+  let tempDataHistory = [];
+  let heartDataHistory = [];
+
+  console.log("Attempting to connect to Firebase...");
+
+  // Listener for Heating Pad Status
+  db.ref("esp32_data/heating").on("value", snap => {
+    const val = snap.val();
+    console.log("Received heating pad status:", val);
+    if (val !== null) {
+      if (val === 1 || val === "1" || val === true) {
+        heatingEl.innerText = "ON";
+        heatingEl.className = "status-on";
+      } else {
+        heatingEl.innerText = "OFF";
+        heatingEl.className = "status-off";
+      }
+    }
+  });
+
+  // Listener for Temperature
+  db.ref("esp32_data/temperature").on("value", snap => {
+    const val = snap.val();
+    console.log("Received data from 'esp32_data/temperature':", val); // DEBUG MESSAGE
+    if (val !== null) {
+        tempEl.innerText = val.toFixed(2);
+        addData(tempChart, val);
+        currentTemp = val;
+        assessHypothermia();
+    } else {
+        console.error("Temperature data from Firebase was null!"); // DEBUG ERROR
+    }
+  });
+
+  // Listener for Heart Rate
+  db.ref("nano_data/ecgRaw").on("value", snap => {
+    const val = snap.val();
+    console.log("Received data from 'nano_data/ecgRaw':", val); // DEBUG MESSAGE
+    if (val !== null) {
+        heartEl.innerText = val;
+        addData(heartChart, val);
+        currentHeartRate = val;
+        assessHypothermia();
+    } else {
+        console.error("ECG Raw data from Firebase was null!"); // DEBUG ERROR
+    }
+  });
+
+  // Function to control heating pad
+  function controlHeatingPad(shouldTurnOn) {
+    if (shouldTurnOn) {
+      // Turn ON heating pad
+      db.ref("esp32_data/heating").set(1);
+      heatingEl.innerText = "ON";
+      heatingEl.className = "status-on";
+      console.log("Heating pad turned ON due to hypothermia detection");
+    } else {
+      // Turn OFF heating pad
+      db.ref("esp32_data/heating").set(0);
+      heatingEl.innerText = "OFF";
+      heatingEl.className = "status-off";
+      console.log("Heating pad turned OFF - normal temperature");
+    }
+  }
+
+  function addData(chart, value) {
+    const now = new Date();
+    const timeLabel = now.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', second:'2-digit'});
+    
+    // Store data with timestamp
+    const dataEntry = { time: now, value: value, label: timeLabel };
+    
+    if (chart === tempChart) {
+      tempDataHistory.push(dataEntry);
+      console.log(`Added temperature data: ${value}°C at ${timeLabel}`);
+    } else if (chart === heartChart) {
+      heartDataHistory.push(dataEntry);
+      console.log(`Added heart rate data: ${value} at ${timeLabel}`);
+    }
+    
+    // Filter data based on current time interval
+    filterAndUpdateChart(chart);
+  }
+
+  function filterAndUpdateChart(chart) {
+    const now = new Date();
+    const cutoffTime = new Date(now.getTime() - (currentTimeInterval * 60 * 1000));
+    
+    let filteredData;
+    let dataHistory;
+    
+    if (chart === tempChart) {
+      // Filter temperature data
+      filteredData = tempDataHistory.filter(entry => entry.time >= cutoffTime);
+      // Keep only data within time window + a bit extra for smooth transitions
+      tempDataHistory = tempDataHistory.filter(entry => entry.time >= new Date(now.getTime() - (currentTimeInterval * 60 * 1000 * 1.5)));
+      dataHistory = 'temperature';
+    } else if (chart === heartChart) {
+      // Filter heart rate data
+      filteredData = heartDataHistory.filter(entry => entry.time >= cutoffTime);
+      // Keep only data within time window + a bit extra for smooth transitions
+      heartDataHistory = heartDataHistory.filter(entry => entry.time >= new Date(now.getTime() - (currentTimeInterval * 60 * 1000 * 1.5)));
+      dataHistory = 'heart rate';
+    }
+    
+    // Update chart with filtered data
+    if (filteredData && filteredData.length > 0) {
+      chart.data.labels = filteredData.map(entry => entry.label);
+      chart.data.datasets[0].data = filteredData.map(entry => entry.value);
+      console.log(`Updated ${dataHistory} chart with ${filteredData.length} data points`);
+    } else {
+      // If no data in current time window, keep at least the last point
+      chart.data.labels = [];
+      chart.data.datasets[0].data = [];
+      console.log(`No ${dataHistory} data in current time window`);
+    }
+    
+    chart.update('none'); // Use 'none' for faster updates
+  }
+
+  function setTimeInterval(minutes) {
+    currentTimeInterval = minutes;
+    
+    // Update button states
+    document.querySelectorAll('.btn-group .btn').forEach(btn => btn.classList.remove('active'));
+    
+    let buttonId;
+    if (minutes === 60) {
+      buttonId = 'btn1hour';
+    } else {
+      buttonId = `btn${minutes}min`;
+    }
+    
+    const button = document.getElementById(buttonId);
+    if (button) {
+      button.classList.add('active');
+    }
+    
+    // Update info display
+    const intervalText = minutes === 60 ? '1 hour' : `${minutes} minutes`;
+    document.getElementById('currentInterval').textContent = intervalText;
+    
+    // Calculate expected data points (assuming data comes every 15 seconds)
+    const expectedPoints = Math.floor((minutes * 60) / 15);
+    document.getElementById('dataPoints').textContent = `~${expectedPoints}`;
+    
+    // Update both charts with new interval
+    filterAndUpdateChart(tempChart);
+    filterAndUpdateChart(heartChart);
+    
+    console.log(`Time interval changed to ${minutes} minutes (${intervalText})`);
+    console.log(`Temperature data points: ${tempDataHistory.length}, Heart rate data points: ${heartDataHistory.length}`);
+  }
+
+  // Hypothermia Assessment based on WHO Guidelines
+  function assessHypothermia() {
+    if (currentTemp === null || currentHeartRate === null) {
+      return; // Wait for both values
+    }
+
+    let tempSeverity = "";
+    let heartSeverity = "";
+    let overallSeverity = "";
+    let alertClass = "";
+    let alertMessage = "";
+
+    // Temperature Assessment (WHO Guidelines)
+    if (currentTemp >= 37.5) {
+      tempSeverity = "Normal";
+      tempStatus.className = "badge bg-success";
+      tempStatus.textContent = "Normal (≥37.5°C)";
+    } else if (currentTemp >= 35.0) {
+      tempSeverity = "Mild";
+      tempStatus.className = "badge bg-warning";
+      tempStatus.textContent = "Mild Hypothermia (35-35.9°C)";
+    } else if (currentTemp >= 32.0) {
+      tempSeverity = "Moderate";
+      tempStatus.className = "badge bg-warning";
+      tempStatus.textContent = "Moderate Hypothermia (32-34.9°C)";
+    } else {
+      tempSeverity = "Severe";
+      tempStatus.className = "badge bg-danger";
+      tempStatus.textContent = "Severe Hypothermia (<32°C)";
+    }
+
+    // Heart Rate Assessment (simplified ECG interpretation)
+    // Note: This assumes ECG raw values correlate with heart rate
+    // You may need to adjust these thresholds based on your sensor calibration
+    if (currentHeartRate >= 300 && currentHeartRate <= 800) {
+      heartSeverity = "Normal";
+      heartStatus.className = "badge bg-success";
+      heartStatus.textContent = "Normal Range";
+    } else if (currentHeartRate < 300) {
+      heartSeverity = "Low";
+      heartStatus.className = "badge bg-warning";
+      heartStatus.textContent = "Low Activity";
+    } else {
+      heartSeverity = "High";
+      heartStatus.className = "badge bg-warning";
+      heartStatus.textContent = "High Activity";
+    }
+
+    // Heating Pad Control Based on Temperature
+    if (tempSeverity === "Mild" || tempSeverity === "Moderate" || tempSeverity === "Severe") {
+      controlHeatingPad(true); // Turn ON heating pad for any hypothermia
+    } else {
+      controlHeatingPad(false); // Turn OFF heating pad for normal temperature
+    }
+
+    // Overall Assessment
+    if (tempSeverity === "Normal" && heartSeverity === "Normal") {
+      overallSeverity = "Normal";
+      alertClass = "alert-success";
+      alertMessage = "✅ Normal - All vitals are within normal range";
+      // Update status indicator for Normal
+      statusIcon.innerHTML = "✅";
+      statusText.innerHTML = "NORMAL";
+      statusIndicator.className = "d-inline-flex align-items-center p-3 rounded-pill";
+      statusIndicator.style.backgroundColor = "#d4edda";
+      statusIndicator.style.color = "#155724";
+      statusIndicator.style.border = "2px solid #28a745";
+    } else if (tempSeverity === "Mild" || (tempSeverity === "Normal" && heartSeverity !== "Normal")) {
+      overallSeverity = "Stable";
+      alertClass = "alert-warning";
+      alertMessage = "⚠️ Stable - Minor concerns, monitor closely";
+      // Update status indicator for Stable
+      statusIcon.innerHTML = "⚠️";
+      statusText.innerHTML = "STABLE";
+      statusIndicator.className = "d-inline-flex align-items-center p-3 rounded-pill";
+      statusIndicator.style.backgroundColor = "#fff3cd";
+      statusIndicator.style.color = "#856404";
+      statusIndicator.style.border = "2px solid #ffc107";
+    } else if (tempSeverity === "Moderate") {
+      overallSeverity = "Mild Hypothermia";
+      alertClass = "alert-warning";
+      alertMessage = "🌡️ Mild Hypothermia - Active warming recommended - Heating pad activated";
+      // Update status indicator for Mild
+      statusIcon.innerHTML = "🔶";
+      statusText.innerHTML = "MILD HYPOTHERMIA";
+      statusIndicator.className = "d-inline-flex align-items-center p-3 rounded-pill";
+      statusIndicator.style.backgroundColor = "#fff3cd";
+      statusIndicator.style.color = "#856404";
+      statusIndicator.style.border = "2px solid #fd7e14";
+    } else if (tempSeverity === "Severe") {
+      overallSeverity = "Severe Hypothermia";
+      alertClass = "alert-danger";
+      alertMessage = "🚨 Severe Hypothermia - IMMEDIATE MEDICAL ATTENTION REQUIRED - Heating pad activated";
+      // Update status indicator for Severe
+      statusIcon.innerHTML = "🚨";
+      statusText.innerHTML = "SEVERE HYPOTHERMIA";
+      statusIndicator.className = "d-inline-flex align-items-center p-3 rounded-pill";
+      statusIndicator.style.backgroundColor = "#f8d7da";
+      statusIndicator.style.color = "#721c24";
+      statusIndicator.style.border = "2px solid #dc3545";
+    }
+
+    // Update the alert display
+    hypothermiaAlert.className = `alert ${alertClass} text-center alert-box`;
+    hypothermiaAlert.innerHTML = `
+      <div>${alertMessage}</div>
+      <small class="d-block mt-2">
+        Temperature: ${currentTemp.toFixed(2)}°C | ECG Raw: ${currentHeartRate}
+      </small>
+    `;
+
+    // Log assessment for debugging
+    console.log(`Assessment: ${overallSeverity} - Temp: ${tempSeverity}, Heart: ${heartSeverity}`);
+  }
+</script>
+</body>
+</html>
